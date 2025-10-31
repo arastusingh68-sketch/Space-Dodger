@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Space Dodger — Tiny Web Game</title>
+  <style>
+    :root{--bg:#0b1020;--panel:#0f1724;--accent:#7ee787;--muted:#9aa6b2}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{background:linear-gradient(180deg,#041028 0%,var(--bg) 60%);color:#e6eef8;display:flex;align-items:center;justify-content:center;padding:20px}
+    .wrap{width:100%;max-width:900px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border-radius:14px;box-shadow:0 8px 30px rgba(2,6,23,0.7);overflow:hidden}
+    header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:rgba(255,255,255,0.02)}
+    header h1{font-size:18px;margin:0;letter-spacing:0.4px}
+    .controls{display:flex;gap:8px;align-items:center}
+    .btn{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 12px;border-radius:8px;color:var(--accent);cursor:pointer;font-weight:600}
+    .btn.secondary{color:var(--muted);border-color:rgba(255,255,255,0.03)}
+    main{display:flex;gap:18px;padding:18px}
+    #game-area{flex:1;display:flex;align-items:center;justify-content:center;padding:12px}
+    canvas{background:linear-gradient(180deg,#07101f,#052433);border-radius:10px;max-width:100%;height:auto;display:block}
+    .sidebar{width:240px;padding:12px;border-left:1px solid rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:12px}
+    .panel{background:linear-gradient(180deg,rgba(255,255,255,0.01),transparent);padding:12px;border-radius:10px}
+    .stat{display:flex;justify-content:space-between;font-weight:700}
+    .hint{font-size:13px;color:var(--muted)}
+    .big{font-size:20px;color:var(--accent)}
+    footer{padding:12px 18px;background:rgba(255,255,255,0.01);text-align:center;font-size:13px;color:var(--muted)}
+    /* mobile touch buttons */
+    .touch-row{display:flex;gap:8px;justify-content:center}
+    .touch-btn{width:64px;height:48px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.01);font-weight:700}
+    @media (max-width:720px){.wrap{max-width:420px}.sidebar{display:none}.controls{gap:6px}.btn{padding:6px 8px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Space Dodger</h1>
+      <div class="controls">
+        <button id="startBtn" class="btn">Start</button>
+        <button id="pauseBtn" class="btn secondary">Pause</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="game-area">
+        <canvas id="c" width="720" height="480"></canvas>
+      </div>
+
+      <aside class="sidebar">
+        <div class="panel">
+          <div class="stat"><span>Score</span><span id="score" class="big">0</span></div>
+          <div class="stat"><span>Best</span><span id="best">0</span></div>
+        </div>
+
+        <div class="panel">
+          <div style="font-weight:700;margin-bottom:6px">How to play</div>
+          <div class="hint">Move left / right to avoid falling asteroids. Use ← → or A / D. On mobile use touch buttons below.</div>
+        </div>
+
+        <div class="panel">
+          <div style="font-weight:700;margin-bottom:6px">Stats</div>
+          <div id="lives">Lives: 3</div>
+          <div id="level">Level: 1</div>
+        </div>
+
+        <div class="panel">
+          <div style="font-weight:700;margin-bottom:6px">Tips</div>
+          <div class="hint">Survive longer to increase level & asteroid speed. Collect green power orbs to gain temporary shield.</div>
+        </div>
+      </aside>
+    </main>
+
+    <footer>
+      <div class="hint">Made for fun — resize your browser and try it out. High score saved locally.</div>
+    </footer>
+  </div>
+
+  <!-- touch controls for mobile -->
+  <div style="position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:60;display:none" id="touchControls">
+    <div class="touch-row">
+      <div id="leftTouch" class="touch-btn">◀</div>
+      <div id="rightTouch" class="touch-btn">▶</div>
+    </div>
+  </div>
+
+  <script>
+    // ----- Game variables -----
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    let W = canvas.width, H = canvas.height;
+
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const livesEl = document.getElementById('lives');
+    const levelEl = document.getElementById('level');
+
+    const touchControls = document.getElementById('touchControls');
+
+    // player
+    const player = {w:44,h:24,x:W/2-22,y:H-70,spd:7,shield:0,lives:3};
+    let asteroids = [];
+    let powerups = [];
+    let score = 0;
+    let best = Number(localStorage.getItem('space-dodger-best')||0);
+    bestEl.textContent = best;
+
+    // game state
+    let running=false, paused=false, frame=0, level=1, spawnRate=90;
+
+    // resize helper (keeps canvas fixed aspect but scales CSS size)
+    function fitCanvas(){
+      const maxW = Math.min(900, window.innerWidth-40);
+      const ratio = W/H;
+      const cssW = Math.min(maxW, window.innerWidth-40);
+      canvas.style.width = cssW + 'px';
+      canvas.style.height = Math.round(cssW/ratio) + 'px';
+    }
+    window.addEventListener('resize', fitCanvas);
+    fitCanvas();
+
+    // input
+    const keys = {};
+    window.addEventListener('keydown', e=>{keys[e.key.toLowerCase()]=true});
+    window.addEventListener('keyup', e=>{keys[e.key.toLowerCase()]=false});
+
+    // mobile touches
+    const leftTouch = document.getElementById('leftTouch');
+    const rightTouch = document.getElementById('rightTouch');
+    let leftActive=false,rightActive=false;
+    leftTouch.addEventListener('touchstart',e=>{e.preventDefault(); leftActive=true});
+    leftTouch.addEventListener('touchend',e=>{e.preventDefault(); leftActive=false});
+    rightTouch.addEventListener('touchstart',e=>{e.preventDefault(); rightActive=true});
+    rightTouch.addEventListener('touchend',e=>{e.preventDefault(); rightActive=false});
+
+    // helpers
+    function rand(min,max){return Math.random()*(max-min)+min}
+    function rectsOverlap(a,b){return !(a.x+a.w < b.x || a.x > b.x + b.w || a.y + a.h < b.y || a.y > b.y + b.h)}
+
+    // spawn asteroid
+    function spawnAsteroid(){
+      const size = rand(18,64);
+      asteroids.push({x:rand(10,W-size-10),y:-size,w:size,h:size,vy:rand(1.2,2.2)+level*0.35,rot:rand(0,Math.PI*2),rotSpd:rand(-0.03,0.03)})
+    }
+
+    // spawn powerup
+    function spawnPower(){
+      powerups.push({x:rand(30,W-30),y:-24,w:20,h:20,vy:2.2})
+    }
+
+    // restart game
+    function resetGame(){
+      asteroids=[];powerups=[];score=0;frame=0;level=1;spawnRate=90;player.x=W/2-player.w/2;player.lives=3;player.shield=0;running=true;paused=false;updateUI();
+    }
+
+    // update UI
+    function updateUI(){scoreEl.textContent = score;bestEl.textContent = best;livesEl.textContent = 'Lives: '+player.lives;levelEl.textContent = 'Level: '+level}
+
+    // game loop
+    function step(){
+      if(!running || paused) return;
+      frame++;
+
+      // spawn logic
+      if(frame % Math.max(8, Math.floor(spawnRate - level*6)) === 0) spawnAsteroid();
+      if(frame % 600 === 0 && Math.random()<0.6) spawnPower();
+
+      // increase difficulty slowly
+      if(frame % 600 === 0){ level++; spawnRate = Math.max(25, spawnRate - 6) }
+
+      // input -> player movement
+      let move = 0;
+      if(keys['arrowleft'] || keys['a'] || leftActive) move = -1;
+      if(keys['arrowright'] || keys['d'] || rightActive) move = 1;
+      player.x += move * player.spd;
+      // clamp
+      player.x = Math.max(6, Math.min(W - player.w - 6, player.x));
+
+      // update asteroids
+      for(let i=asteroids.length-1;i>=0;i--){
+        const a = asteroids[i];
+        a.y += a.vy; a.rot += a.rotSpd;
+        // offscreen -> remove + score
+        if(a.y > H + 80){ asteroids.splice(i,1); score += 1; if(score>best){best=score; localStorage.setItem('space-dodger-best',best)} }
+        else{
+          // collision with player
+          const playerBox = {x:player.x,y:player.y,w:player.w,h:player.h};
+          const box = {x:a.x,y:a.y,w:a.w,h:a.h};
+          if(rectsOverlap(playerBox,box)){
+            asteroids.splice(i,1);
+            if(player.shield>0){ player.shield = 0 } else { player.lives--; }
+            if(player.lives <= 0){ running=false; showGameOver(); }
+          }
+        }
+      }
+
+      // update powerups
+      for(let i=powerups.length-1;i>=0;i--){
+        const p = powerups[i]; p.y += p.vy;
+        if(p.y > H + 30) powerups.splice(i,1);
+        else if(rectsOverlap({x:player.x,y:player.y,w:player.w,h:player.h},p)){
+          powerups.splice(i,1); player.shield = 150; score += 5; if(score>best){best=score; localStorage.setItem('space-dodger-best',best)}
+        }
+      }
+
+      // shield ticks down
+      if(player.shield>0) player.shield--;
+
+      updateUI();
+      render();
+      requestAnimationFrame(step);
+    }
+
+    // render
+    function render(){
+      ctx.clearRect(0,0,W,H);
+
+      // stars background
+      for(let i=0;i<60;i++){
+        ctx.fillStyle = 'rgba(255,255,255,'+ (i%6===0?0.18:0.06) +')';
+        const x = (i*31)%W; const y = (i*47+frame*0.2)%H; ctx.fillRect(x,y,(i%5===0?2:1), (i%7===0?2:1));
+      }
+
+      // draw powerups
+      for(const p of powerups){
+        ctx.save(); ctx.translate(p.x + p.w/2, p.y + p.h/2);
+        ctx.beginPath(); ctx.arc(0,0,10,0,Math.PI*2); ctx.fillStyle = 'rgba(126,231,135,0.95)'; ctx.fill();
+        ctx.restore();
+      }
+
+      // draw asteroids
+      for(const a of asteroids){
+        ctx.save(); ctx.translate(a.x + a.w/2, a.y + a.h/2); ctx.rotate(a.rot);
+        // textured asteroid: draw rough polygon
+        ctx.fillStyle = 'rgba(180,170,150,0.95)';
+        ctx.beginPath();
+        const spikes = 6; for(let i=0;i<spikes;i++){ const ang = (Math.PI*2/spikes)*i; const r = a.w/2 * (0.65 + 0.35*Math.sin(i*2 + frame*0.02)); ctx.lineTo(Math.cos(ang)*r, Math.sin(ang)*r); }
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+
+      // draw player (simple ship)
+      ctx.save(); ctx.translate(player.x + player.w/2, player.y + player.h/2);
+      ctx.fillStyle = 'rgba(130,220,255,0.95)';
+      ctx.beginPath(); ctx.moveTo(0,-player.h/1.6); ctx.lineTo(player.w/2, player.h/1.8); ctx.lineTo(-player.w/2, player.h/1.8); ctx.closePath(); ctx.fill();
+      // cockpit
+      ctx.beginPath(); ctx.ellipse(0, -2, 9,6,0,0,Math.PI*2); ctx.fillStyle='rgba(6,12,40,0.9)'; ctx.fill();
+      // shield
+      if(player.shield>0){ ctx.beginPath(); ctx.arc(0,0,player.w,0,Math.PI*2); ctx.strokeStyle='rgba(126,231,135,'+ (0.15 + 0.35*Math.sin(frame*0.12)) +')'; ctx.lineWidth=4; ctx.stroke(); }
+      ctx.restore();
+
+      // HUD (score small)
+      ctx.fillStyle='rgba(255,255,255,0.03)'; ctx.fillRect(6,6,160,36);
+      ctx.fillStyle='#ffffff'; ctx.font='16px system-ui'; ctx.fillText('Score: '+score,14,30);
+    }
+
+    // game over overlay
+    function showGameOver(){
+      // draw final frame then overlay
+      render();
+      ctx.save(); ctx.fillStyle='rgba(0,0,0,0.56)'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle='#fff'; ctx.font='34px system-ui'; ctx.textAlign='center'; ctx.fillText('Game Over', W/2, H/2 - 20);
+      ctx.font='18px system-ui'; ctx.fillStyle='#cfdff0'; ctx.fillText('Score: '+score + ' — Best: '+best, W/2, H/2 + 14);
+      ctx.restore();
+    }
+
+    // UI button handlers
+    startBtn.addEventListener('click', ()=>{
+      if(!running) resetGame();
+      // if already running but paused -> resume
+      if(paused){ paused=false; requestAnimationFrame(step) }
+      // ensure step loop is active
+      if(running && !paused) requestAnimationFrame(step);
+    });
+
+    pauseBtn.addEventListener('click', ()=>{
+      if(!running) return;
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+      if(!paused) requestAnimationFrame(step);
+    });
+
+    // initial render
+    render();
+
+    // show touch controls on small screens
+    function checkMobile(){ if(window.innerWidth <= 720){ touchControls.style.display='block' } else { touchControls.style.display='none' } }
+    window.addEventListener('resize', checkMobile); checkMobile();
+
+    // friendly cheat: click canvas to get a +5 score (for testing)
+    canvas.addEventListener('click', ()=>{ if(!running) return; score += 5; if(score>best){best=score; localStorage.setItem('space-dodger-best',best)} updateUI() });
+
+    // autoplay start on first user interaction for convenience
+    ['click','keydown','touchstart'].forEach(ev => window.addEventListener(ev, function one(){ if(!running){ resetGame(); requestAnimationFrame(step) } window.removeEventListener(ev, one) }));
+
+    // keep canvas resolution sharp on hi-dpi
+    function setHiDPI(){ const dpr = Math.min(2, window.devicePixelRatio || 1); canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); canvas.style.width = (W)+'px'; canvas.style.height = (H)+'px'; ctx.setTransform(dpr,0,0,dpr,0,0); }
+    setHiDPI();
+
+  </script>
+</body>
+</html>
